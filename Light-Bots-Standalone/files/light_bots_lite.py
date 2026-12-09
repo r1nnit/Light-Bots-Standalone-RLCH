@@ -88,6 +88,38 @@ class Kinds:
         return k
 
 
+class UpKinds:
+    """Which type byte, in what a bot sends, is a PlayerInput - learnt once per type with the RLBot library."""
+
+    def __init__(self):
+        self.known = {}
+
+    def is_input(self, body):
+        t = union_type(body)
+        if t is None or flat is None:
+            return False
+        k = self.known.get(t)
+        if k is None:
+            try:
+                k = isinstance(flat.InterfacePacket.unpack(body).message, flat.PlayerInput)
+            except Exception:
+                k = False
+            self.known[t] = k
+        return k
+
+
+TICK_MS = 1000.0 / 120          # one Rocket League physics tick
+HOLD_S = 0.050                  # longest a game state is held back for a bot still thinking about the last one
+ANSWERS = 30                    # replies seen before a bot counts as one that answers every game state
+
+
+def pct(values, p):
+    if not values:
+        return 0.0
+    v = sorted(values)
+    return v[min(len(v) - 1, int(len(v) * p))]
+
+
 class Link:
     """One connection from the bot, and its own connection on to the server."""
 
@@ -101,9 +133,18 @@ class Link:
         self.queue = []                  # [kind, bytes] in order; at most one unsent packet and one prediction
         self.closed = False
         self.last_pred = 0.0
-        self.n = {"packets": 0, "packets skipped": 0, "predictions": 0, "predictions sent": 0}
+        self.n = {"packets": 0, "packets skipped": 0, "predictions": 0, "predictions sent": 0, "inputs": 0}
         self.minute = dict(self.n)
         self.minute_at = time.monotonic()
+        self.minute_no = 0
+        # Diagnostics. Reply: from a game state reaching the bot to the bot's next input (how long the bot thinks).
+        # Wait: from a game state arriving here to it reaching the bot (how long the bot wasn't reading).
+        self.up_kinds = UpKinds()
+        self.sent_at = None              # when the last game state went to the bot, until the bot answers
+        self.replies, self.waits = [], []            # this minute, in ms
+        self.all_replies, self.max_wait = [], 0.0    # the whole game (replies thinned to keep memory small)
+        self.first_at = self.last_at = None
+        self.answered = 0                # game states the bot has answered: it gets one at a time once it's ANSWERS
         for s in (bot, server):
             try:
                 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -126,39 +167,69 @@ class Link:
             s.close()
 
     def upstream(self):
-        """Bot -> server: byte for byte."""
+        """Bot -> server: byte for byte. The frames are only read alongside, to count inputs and time replies."""
+        pending = bytearray()
         try:
             while True:
                 data = self.bot.recv(65536)
                 if not data:
                     break
                 self.server.sendall(data)
+                pending += data
+                while len(pending) >= 2:
+                    size = int.from_bytes(pending[:2], "big")
+                    if len(pending) < 2 + size:
+                        break
+                    body = bytes(pending[2:2 + size])
+                    del pending[:2 + size]
+                    try:
+                        if self.up_kinds.is_input(body):
+                            self.on_input()
+                    except Exception:
+                        pass
         except OSError:
             pass
         self.close()
+
+    def on_input(self):
+        now = time.monotonic()
+        with self.cv:
+            self.n["inputs"] += 1
+            if self.sent_at is not None:     # the first input after a game state: the bot's reply time
+                ms = (now - self.sent_at) * 1000.0
+                self.sent_at = None
+                self.answered += 1
+                self.cv.notify_all()         # the writer may be holding the next game state for this
+                self.replies.append(ms)
+                if len(self.all_replies) < 20000 or self.n["inputs"] % 4 == 0:
+                    self.all_replies.append(ms)
 
     def put(self, kind, frame):
         with self.cv:
             if kind == "packet":
                 self.n["packets"] += 1
+                now = time.monotonic()
+                if self.first_at is None:
+                    self.first_at = now
+                self.last_at = now
                 for e in self.queue:
                     if e[0] == "packet":         # the bot hasn't had the last one yet: this replaces it
-                        e[1] = frame
+                        e[1], e[2] = frame, now
                         self.n["packets skipped"] += 1
                         break
                 else:
-                    self.queue.append(["packet", frame])
+                    self.queue.append(["packet", frame, now])
             elif kind == "prediction":
                 self.n["predictions"] += 1
                 now = time.monotonic()
                 waiting = next((e for e in self.queue if e[0] == "prediction"), None)
                 if waiting is not None:
-                    waiting[1] = frame           # newer one in the same place
+                    waiting[1], waiting[2] = frame, now    # newer one in the same place
                 elif now - self.last_pred >= self.pred_gap:
                     self.last_pred = now
-                    self.queue.append(["prediction", frame])
+                    self.queue.append(["prediction", frame, now])
             else:
-                self.queue.append(["other", frame])
+                self.queue.append(["other", frame, time.monotonic()])
             self.cv.notify()
 
     def reader(self):
@@ -188,12 +259,28 @@ class Link:
                 with self.cv:
                     while not self.queue and not self.closed:
                         self.cv.wait()
+                    # A bot that answers every game state gets the next one only once it has answered the last
+                    # (at most HOLD_S later). Otherwise they'd pile up in the network buffer, out of sight, and the
+                    # bot would work through old ones; while it thinks, newer ones replace the waiting one (put).
+                    while (not self.closed and self.queue and self.queue[0][0] == "packet"
+                           and self.answered >= ANSWERS and self.sent_at is not None):
+                        left = HOLD_S - (time.monotonic() - self.sent_at)
+                        if left <= 0:
+                            break
+                        self.cv.wait(left)
                     if self.closed:
                         break
-                    kind, frame = self.queue.pop(0)
+                    kind, frame, arrived = self.queue.pop(0)
                     if kind == "prediction":
                         self.n["predictions sent"] += 1
                 self.bot.sendall(frame)
+                if kind == "packet":
+                    now = time.monotonic()
+                    wait = (now - arrived) * 1000.0
+                    with self.cv:
+                        self.waits.append(wait)
+                        self.max_wait = max(self.max_wait, wait)
+                        self.sent_at = now           # the reply that counts is to the newest one sent
         except OSError:
             pass
         self.close()
@@ -204,14 +291,51 @@ class Link:
             return
         with self.cv:
             d = {k: self.n[k] - self.minute[k] for k in self.n}
+            secs = now - self.minute_at
+            replies, waits = self.replies, self.waits
+            self.replies, self.waits = [], []
             self.minute, self.minute_at = dict(self.n), now
-        if d["packets skipped"]:
-            self.log(f"{self.label}: behind for {d['packets skipped']} of {d['packets']} game states in the last "
-                     f"minute (sent the newest instead)")
+            self.minute_no += 1
+        if not d["packets"]:
+            return                           # menus, pauses: nothing to say
+        line = f"{self.label}: minute {self.minute_no} - {d['inputs'] / secs:.0f} inputs a second"
+        if replies:
+            line += (f", replies {sum(replies) / len(replies):.1f} ms average, 95% within {pct(replies, 0.95):.1f} ms, "
+                     f"slowest {max(replies):.0f} ms")
+        if waits:
+            line += f", longest wait to reach the bot {max(waits):.0f} ms"
+        line += f", {d['packets skipped']} of {d['packets']} game states skipped (the newest sent instead)"
+        self.log(line)
+
+    def verdict(self):
+        """One line anyone can paste: did this bot keep up?"""
+        n = self.n
+        if not n["packets"]:
+            return "no game played"
+        skipped = 100.0 * n["packets skipped"] / n["packets"]
+        if len(self.all_replies) >= ANSWERS:
+            p95 = pct(self.all_replies, 0.95)
+            if p95 > TICK_MS:
+                return (f"BEHIND: the bot needs longer than a tick to think (95% of replies within {p95:.0f} ms, "
+                        f"a tick is {TICK_MS:.1f} ms) and saw {100 - skipped:.0f}% of game states")
+            if skipped >= 5:
+                return (f"kept up, but {skipped:.0f}% of game states arrived together and only the newest was sent "
+                        f"(the PC was busy, not the bot)")
+            return "kept up"
+        return "kept up" if skipped < 5 else f"BEHIND: {skipped:.0f}% of game states skipped"
 
     def summary(self):
         n = self.n
-        part = f"{n['packets skipped']} of {n['packets']} game states skipped as stale"
+        part = f"{self.verdict()} - {n['packets skipped']} of {n['packets']} game states skipped"
+        if self.first_at is not None and n["inputs"]:
+            secs = max(1e-6, (self.last_at or self.first_at) - self.first_at)
+            part += f", {n['inputs'] / secs:.0f} inputs a second"
+        if self.all_replies:
+            r = self.all_replies
+            part += (f", replies {sum(r) / len(r):.1f} ms average, 95% within {pct(r, 0.95):.1f} ms, "
+                     f"slowest {max(r):.0f} ms")
+        if self.max_wait:
+            part += f", longest wait to reach the bot {self.max_wait:.0f} ms"
         if n["predictions"]:
             part += f", {n['predictions sent']} of {n['predictions']} ball predictions sent"
         return part

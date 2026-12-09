@@ -15,6 +15,7 @@ Every bot car runs through a small, fast relay, started with the game's own Pyth
 - It reads everything RLBot sends as fast as it comes, so RLBot's queue never fills.
 - If a bot is still busy with an older game state, it gets the newest one next, not the backlog, so it always acts on the game as it is now.
 - Ball predictions go through 30 or 60 times a second (see Settings), always the newest one. Bots look the ball up by game time, so that's plenty.
+- A bot that answers every game state gets the next one once it has answered (at most 50 ms later), so game states can't pile up out of sight in the network buffer.
 - Everything else goes through whole and in order. Everything the bots send goes to RLBot untouched.
 
 The bots themselves, their strength and their settings are not changed. Training drills and free play are left alone.
@@ -29,9 +30,8 @@ If RL Career Hub is installed somewhere else, drag its folder onto the .bat file
 
 It works from the next match, however you start it.
 
-## Update from an older version
-1. Download the new **Light-Bots-Standalone-vX.Y.Z.zip** from the [latest release](../../releases/latest) and unzip it (you can delete the old unzipped folder).
-2. Double-click **Install or update Light Bots.bat** in the new folder. It replaces the old files. Your settings are kept.
+## Update
+Unzip the new version and run **Install or update Light Bots.bat** again. Your settings are kept.
 
 **After an RL Career Hub update**, run it again too: the game's update replaces its Python folder.
 
@@ -49,8 +49,17 @@ Your settings and log stay in `%APPDATA%\Light Bots`. Delete that folder to remo
 
 Changes apply from the next match.
 
-## Checking it
-`%APPDATA%\Light Bots\light-bots.log` shows each match, which bots went through Light Bots, and per bot how many game states were skipped as stale and how many ball predictions were sent.
+## Checking it (and reporting a problem)
+The log is `%APPDATA%\Light Bots\light-bots.log`. For each match it has:
+- **A PC line:** CPU threads and memory as the match starts.
+- **Every minute, per bot:** inputs a second (a bot that keeps up sends about 120); **replies**, how long the bot takes to think about a game state (average, 95% within, slowest; one Rocket League tick is 8.3 ms); the longest a game state waited to reach the bot; and how many game states were skipped (the newest sent instead).
+- **At the end, per bot, a verdict:** `kept up`; `kept up, but N% of game states arrived together...` (the PC was busy, not the bot); or `BEHIND: the bot needs longer than a tick to think...`, which means that bot is too heavy for the PC.
+
+Asking for help? Send the log (and your CPU and RAM) after a match.
+
+## Changes
+- **1.1.0**: per-bot diagnostics in the log (reply times, inputs a second, waits, a verdict per bot); a bot that answers every game state now gets the next one only once it has answered, so old game states can't pile up in the network buffer.
+- **1.0.0**: first release.
 
 ## How it works
 Python reads `.pth` files in its `site-packages` folder every time it starts (RL Career Hub's Python has this turned on in its `python312._pth`). `light_bots.pth` loads `light_bots_hook.py`, which does nothing until RLBot's Python interface is loaded. It then wraps the single point where every match configuration is sent to RLBotServer (`SocketRelay.start_match`), whichever launcher or mod built the match, and points each bot car's start command at `light_bots_lite.py`. That relay starts the bot's own command, from the bot's own folder, with the bot's own settings.

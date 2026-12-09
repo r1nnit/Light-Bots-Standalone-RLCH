@@ -19,7 +19,7 @@ The log: %APPDATA%\\Light Bots\\light-bots.log. Setting the environment variable
 
 import sys
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 _DONE = False
 
 
@@ -126,6 +126,20 @@ def _log(line):
         pass
 
 
+def _pc():
+    """CPU threads, memory and how busy the PC is as the match starts - for reading the per-bot numbers."""
+    import os
+    parts = [f"{os.cpu_count() or '?'} CPU threads"]
+    try:
+        import psutil
+        mem = psutil.virtual_memory()
+        parts.append(f"{mem.total / 2**30:.0f} GB RAM ({mem.available / 2**30:.1f} GB free)")
+        parts.append(f"CPU {psutil.cpu_percent(interval=0.2):.0f}% busy")
+    except Exception:
+        pass
+    return ", ".join(parts)
+
+
 def lighten(config, flat):
     """Point each bot car of a MatchConfiguration at the relay. Returns how many cars were changed."""
     import json
@@ -153,6 +167,7 @@ def lighten(config, flat):
     players = list(getattr(config, "player_configurations", None) or [])
     _log(f"=== {time.strftime('%Y-%m-%d')} match with {len(players)} cars, ball predictions {rate_text} a second "
          f"(Light Bots Standalone {VERSION}, {python_dir}) ===")
+    _log("PC: " + _pc())
     done = 0
     hiveminds = {}        # a hivemind's cars must keep one shared run_command: one relay for the group
     for i, pc in enumerate(players):

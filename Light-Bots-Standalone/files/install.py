@@ -135,6 +135,8 @@ def main():
     for d in found:
         try:
             result = uninstall(d) if removing else install(d)
+        except PermissionError:
+            result = "failed: no permission to write here. Run the .bat as administrator (right-click it, Run as administrator)."
         except OSError as exc:
             result = f"failed: {exc}"
         good = result.startswith(("installed", "removed", "was not"))

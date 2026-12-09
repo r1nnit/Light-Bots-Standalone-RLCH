@@ -24,7 +24,7 @@ The bots themselves, their strength and their settings are not changed. Training
 1. Download **Light-Bots-Standalone-vX.Y.Z.zip** from the [latest release](../../releases/latest) and unzip it anywhere.
 2. Double-click **Install or update Light Bots.bat**.
 
-The installer finds RL Career Hub's own Python, both the normal install and the RLC Hub Addon Manager copy if you have it, and adds 3 files to its `resources\python\Lib\site-packages` folder: `light_bots.pth`, `light_bots_hook.py` and `light_bots_lite.py`. No game file is changed. It then checks the hook loads and prints what it did.
+The installer finds RL Career Hub's own Python, both the normal install and the RLC Hub Addon Manager copy if you have it, and adds 3 files to its `resources\python\Lib\site-packages` folder: `light_bots.pth`, `light_bots_hook.py` and `light_bots_lite.py`. No game file is changed. It then checks the hook loads and prints what it did. If RL Career Hub is somewhere else (Program Files, another drive), the installer searches for it; if it is in a protected folder like Program Files, Windows asks for permission (click Yes).
 
 If RL Career Hub is installed somewhere else, drag its folder onto the .bat file.
 

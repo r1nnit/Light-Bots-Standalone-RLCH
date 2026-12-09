@@ -8,7 +8,8 @@ echo   This installs Light Bots (or updates it) in RL Career Hub, and in the RLC
 echo   No game file is changed. You can do this while RL Career Hub is open.
 echo.
 echo   Press any key to install, or close this window to cancel.
-pause >nul
+if not "%~2"=="--elevated" pause >nul
+set "LB_BAT=%~f0"
 set "PY="
 if not "%~1"=="" (
   for %%D in ("%~1" "%~1\python" "%~1\resources\python" "%~dp1." "%~dp1resources\python") do if not defined PY if exist "%%~D\python.exe" set "PY=%%~D\python.exe"
@@ -31,8 +32,38 @@ if not defined PY (
   pause >nul
   exit /b 1
 )
+for %%F in ("%PY%") do set "PYDIR=%%~dpF"
+set "PYDIR=%PYDIR:~0,-1%"
+set "TEST=%PYDIR%\Lib\site-packages\light-bots-write-test.tmp"
+(type nul > "%TEST%") 2>nul
+if exist "%TEST%" goto :writable
+if "%~2"=="--elevated" goto :noaccess
+echo.
+echo   RL Career Hub is in a protected folder:
+echo   "%PYDIR%"
+echo   Windows will ask for permission. Click Yes to install there.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0files\elevate.ps1"
+if errorlevel 1 goto :noaccess
+echo.
+echo   It continues in the new window. You can close this one.
+pause >nul
+exit /b 0
+
+:writable
+del "%TEST%" >nul 2>&1
 cls
 "%PY%" "%~dp0files\install.py" %*
 echo.
 echo   Press any key to close.
 pause >nul
+exit /b 0
+
+:noaccess
+echo.
+echo   Could not get permission to write to:
+echo   "%PYDIR%"
+echo   Right-click this file and choose "Run as administrator", then try again.
+echo.
+echo   Press any key to close.
+pause >nul
+exit /b 1

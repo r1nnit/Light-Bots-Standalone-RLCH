@@ -64,6 +64,7 @@ Asking for help? Send the log (and your CPU and RAM) after a match.
 
 
 Changes
+- 1.1.2: the installer finds RL Career Hub wherever it is installed (Program Files, another drive, a renamed or OneDrive Documents folder) and asks Windows for permission when the game is in a protected folder.
 - 1.1.1: timings use Windows' precise clock (they were rounded to 15.6 ms, so every bot looked behind, and "60 a second" ball predictions only reached about 30); log lines from different bots no longer get mixed up.
 - 1.1.0: per-bot diagnostics in the log (reply times, inputs a second, waits, a verdict per bot); a bot that answers every game state now gets the next one only once it has answered, so old game states can't pile up in the network buffer.
 - 1.0.0: first release.

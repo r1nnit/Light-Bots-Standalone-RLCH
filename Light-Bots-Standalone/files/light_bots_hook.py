@@ -19,7 +19,7 @@ The log: %APPDATA%\\Light Bots\\light-bots.log. Setting the environment variable
 
 import sys
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 _DONE = False
 
 

@@ -108,6 +108,9 @@ class UpKinds:
         return k
 
 
+# Timings use the precise clock: on Windows time.monotonic() only moves every 15.6 ms, which is longer than a tick.
+clock = time.perf_counter
+
 TICK_MS = 1000.0 / 120          # one Rocket League physics tick
 HOLD_S = 0.050                  # longest a game state is held back for a bot still thinking about the last one
 ANSWERS = 30                    # replies seen before a bot counts as one that answers every game state
@@ -135,7 +138,7 @@ class Link:
         self.last_pred = 0.0
         self.n = {"packets": 0, "packets skipped": 0, "predictions": 0, "predictions sent": 0, "inputs": 0}
         self.minute = dict(self.n)
-        self.minute_at = time.monotonic()
+        self.minute_at = clock()
         self.minute_no = 0
         # Diagnostics. Reply: from a game state reaching the bot to the bot's next input (how long the bot thinks).
         # Wait: from a game state arriving here to it reaching the bot (how long the bot wasn't reading).
@@ -192,7 +195,7 @@ class Link:
         self.close()
 
     def on_input(self):
-        now = time.monotonic()
+        now = clock()
         with self.cv:
             self.n["inputs"] += 1
             if self.sent_at is not None:     # the first input after a game state: the bot's reply time
@@ -208,7 +211,7 @@ class Link:
         with self.cv:
             if kind == "packet":
                 self.n["packets"] += 1
-                now = time.monotonic()
+                now = clock()
                 if self.first_at is None:
                     self.first_at = now
                 self.last_at = now
@@ -221,7 +224,7 @@ class Link:
                     self.queue.append(["packet", frame, now])
             elif kind == "prediction":
                 self.n["predictions"] += 1
-                now = time.monotonic()
+                now = clock()
                 waiting = next((e for e in self.queue if e[0] == "prediction"), None)
                 if waiting is not None:
                     waiting[1], waiting[2] = frame, now    # newer one in the same place
@@ -229,7 +232,7 @@ class Link:
                     self.last_pred = now
                     self.queue.append(["prediction", frame, now])
             else:
-                self.queue.append(["other", frame, time.monotonic()])
+                self.queue.append(["other", frame, clock()])
             self.cv.notify()
 
     def reader(self):
@@ -264,7 +267,7 @@ class Link:
                     # bot would work through old ones; while it thinks, newer ones replace the waiting one (put).
                     while (not self.closed and self.queue and self.queue[0][0] == "packet"
                            and self.answered >= ANSWERS and self.sent_at is not None):
-                        left = HOLD_S - (time.monotonic() - self.sent_at)
+                        left = HOLD_S - (clock() - self.sent_at)
                         if left <= 0:
                             break
                         self.cv.wait(left)
@@ -275,7 +278,7 @@ class Link:
                         self.n["predictions sent"] += 1
                 self.bot.sendall(frame)
                 if kind == "packet":
-                    now = time.monotonic()
+                    now = clock()
                     wait = (now - arrived) * 1000.0
                     with self.cv:
                         self.waits.append(wait)
@@ -286,7 +289,7 @@ class Link:
         self.close()
 
     def tally(self):
-        now = time.monotonic()
+        now = clock()
         if now - self.minute_at < 60:
             return
         with self.cv:
@@ -357,6 +360,46 @@ def kill_tree(proc):
         pass
 
 
+def append_locked(path, text):
+    """Append to a log that every relay (one per bot) writes to: each process takes a lock on <log>.lock first, and
+    the line goes in one write. Windows' append isn't safe between processes on its own, and lines got mixed up."""
+    data = text.encode("utf-8")
+    try:
+        lf = open(path + ".lock", "a+b")
+    except OSError:
+        lf = None
+    locked = False
+    try:
+        if lf is not None:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    lf.seek(0)
+                    msvcrt.locking(lf.fileno(), msvcrt.LK_LOCK, 1)   # waits (up to about 10 s)
+                else:
+                    import fcntl
+                    fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+                locked = True
+            except OSError:
+                pass                                                  # write anyway: a log line isn't worth a stall
+        with open(path, "ab") as f:
+            f.write(data)
+    finally:
+        if lf is not None:
+            if locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        lf.seek(0)
+                        msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            lf.close()
+
+
 def make_log(path):
     lock = threading.Lock()
 
@@ -366,8 +409,7 @@ def make_log(path):
             return
         with lock:
             try:
-                with open(path, "a", encoding="utf-8") as f:
-                    f.write(time.strftime("%H:%M:%S ") + line + "\n")
+                append_locked(path, time.strftime("%H:%M:%S ") + line + "\n")
             except OSError:
                 pass
     return log

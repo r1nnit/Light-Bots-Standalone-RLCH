@@ -19,7 +19,7 @@ The log: %APPDATA%\\Light Bots\\light-bots.log. Setting the environment variable
 
 import sys
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 _DONE = False
 
 
@@ -105,6 +105,42 @@ def _python_command(python_dir, argv):
     return ".\\python.exe -c \"import base64;exec(base64.b64decode('" + base64.b64encode(code.encode()).decode() + "'))\""
 
 
+def _locked(path, fn):
+    """Run fn() holding <path>.lock - the same lock the relays take for each line they write to the log."""
+    import os
+    try:
+        lf = open(path + ".lock", "a+b")
+    except OSError:
+        return fn()
+    locked = False
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lf.seek(0)
+                msvcrt.locking(lf.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            locked = True
+        except OSError:
+            pass
+        return fn()
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    lf.seek(0)
+                    msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        lf.close()
+
+
 def _log(line):
     import os
     import time
@@ -112,16 +148,19 @@ def _log(line):
         d = _settings_dir()
         os.makedirs(d, exist_ok=True)
         f = os.path.join(d, "light-bots.log")
-        try:
-            if os.path.getsize(f) > 400 * 1024:
-                with open(f, encoding="utf-8", errors="replace") as h:
-                    keep = h.read()[-200 * 1024:]
-                with open(f, "w", encoding="utf-8") as h:
-                    h.write(keep[keep.find("\n") + 1:])
-        except OSError:
-            pass
-        with open(f, "a", encoding="utf-8") as h:
-            h.write(time.strftime("%H:%M:%S ") + line + "\n")
+
+        def write():
+            try:
+                if os.path.getsize(f) > 400 * 1024:
+                    with open(f, "rb") as h:
+                        keep = h.read()[-200 * 1024:]
+                    with open(f, "wb") as h:
+                        h.write(keep[keep.find(b"\n") + 1:])
+            except OSError:
+                pass
+            with open(f, "ab") as h:
+                h.write((time.strftime("%H:%M:%S ") + line + "\n").encode("utf-8"))
+        _locked(f, write)
     except OSError:
         pass
 

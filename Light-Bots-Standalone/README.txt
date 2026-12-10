@@ -3,7 +3,7 @@ LIGHT BOTS STANDALONE
 For RL Career Hub on slower PCs, where the bots fall behind the game and play late or hardly at all.
 Works with any launcher or mod: the normal game, RLCareer Overhaul, RL Career+, RLC Hub Addon Manager, and others that start matches the game's way.
 
-By r1nnit · MIT license · for RL Career Hub (built and tested on 0.2.0-beta.37; the installer checks each install) · manager and player careers
+By r1nnit · MIT license · for RL Career Hub (built and tested on 0.2.0-beta.38; the installer checks each install) · manager and player careers
 
 Using RLC Hub Addon Manager? You can use the addon version, Light Bots (https://github.com/r1nnit/Light-Bots-RLCH-ADDON), instead. Having both installed is fine: a bot never goes through Light Bots twice.
 
